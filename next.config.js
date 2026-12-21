@@ -78,26 +78,6 @@ const nextConfig = {
 
   async headers() {
     return [
-      // Cache immutable Next static assets for 1 year
-      {
-        source: "/_next/static/:path*",
-        headers: [
-          {
-            key: "Cache-Control",
-            value: "public, max-age=31536000, immutable",
-          },
-        ],
-      },
-      // Cache Next image optimizer responses (tune if you update images frequently)
-      {
-        source: "/_next/image",
-        headers: [
-          {
-            key: "Cache-Control",
-            value: "public, max-age=86400, stale-while-revalidate=604800",
-          },
-        ],
-      },
       // Allow GoHighLevel / LeadConnector to embed the gym admin members page in an iframe.
       // Scoped to this route only — does not weaken any other page.
       {
