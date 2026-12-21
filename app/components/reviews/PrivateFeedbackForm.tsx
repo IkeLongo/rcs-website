@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { useRef, useState } from "react";
 import StarRating from "./StarRating";
 
 type PrivateFeedbackFormProps = {
@@ -20,6 +21,9 @@ type SubmissionStatus = "idle" | "submitting" | "error";
 export default function PrivateFeedbackForm({
   initialRating,
 }: PrivateFeedbackFormProps) {
+  const router = useRouter();
+  const submitting = useRef(false);
+  const honeypot = useRef<HTMLInputElement>(null);
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
@@ -32,8 +36,9 @@ export default function PrivateFeedbackForm({
 
   const backHref = rating ? `/review?rating=${rating}` : "/review";
 
-  function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitting.current) return;
     setFormError("");
 
     const errors: FieldErrors = {};
@@ -50,24 +55,77 @@ export default function PrivateFeedbackForm({
       return;
     }
 
-    setSubmissionStatus("error");
-    setFormError(
-      "Submission is not connected yet. Your feedback has not been sent.",
-    );
+    submitting.current = true;
+    setSubmissionStatus("submitting");
+    let navigating = false;
+    try {
+      const response = await fetch("/api/reviews/private-feedback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          firstName,
+          lastName,
+          email: email.trim() || undefined,
+          rating: rating || undefined,
+          message,
+          website: honeypot.current?.value ?? "",
+        }),
+      });
+
+      if (!response.ok) {
+        setSubmissionStatus("error");
+        setFormError(
+          response.status === 504 || response.status === 502
+            ? "We couldn't confirm your feedback was received. Please check with us before retrying."
+            : "We couldn't send your feedback. Please check your details and try again.",
+        );
+        return;
+      }
+
+      const result: unknown = await response.json();
+      if (
+        typeof result !== "object" ||
+        result === null ||
+        !("success" in result) ||
+        result.success !== true
+      ) {
+        setSubmissionStatus("error");
+        setFormError(
+          "We couldn't confirm your feedback was received. Please check with us before retrying.",
+        );
+        return;
+      }
+
+      router.push("/review/thank-you");
+      navigating = true;
+    } catch {
+      setSubmissionStatus("error");
+      setFormError(
+        "We couldn't confirm your feedback was received. Please check with us before retrying.",
+      );
+    } finally {
+      if (!navigating) submitting.current = false;
+    }
   }
 
   return (
     <form
       onSubmit={handleSubmit}
+      method="post"
+      action="/api/reviews/private-feedback"
       noValidate
       className="mt-5 space-y-4 text-left"
     >
-      <div className="rounded-xl border border-blue-100 bg-blue-50 px-3 py-2">
-        <p className="text-left font-avenir !text-sm leading-relaxed !text-navy-700">
-          This form is not connected yet, so anything entered here will not be
-          sent. Once connected, your feedback will be sent privately to
-          RiverCity Creatives.
-        </p>
+      <div hidden aria-hidden="true">
+        <label htmlFor="review-website">Website</label>
+        <input
+          ref={honeypot}
+          id="review-website"
+          name="website"
+          type="text"
+          tabIndex={-1}
+          autoComplete="off"
+        />
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -205,7 +263,7 @@ export default function PrivateFeedbackForm({
           name="message"
           required
           rows={4}
-          maxLength={4000}
+          maxLength={3000}
           value={message}
           onChange={(event) => setMessage(event.target.value)}
           aria-invalid={Boolean(fieldErrors.message)}
