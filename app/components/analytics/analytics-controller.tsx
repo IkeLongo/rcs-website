@@ -13,6 +13,7 @@ import {
   isSafeAnalyticsText,
 } from "@/lib/analytics/eligibility";
 import { installAnalyticsNavigationGuard } from "@/lib/analytics/navigation-guard";
+import { captureAttribution, clearAttribution } from "@/lib/analytics/attribution";
 import { readPrefs } from "@/app/components/cookies/lib/consent";
 
 type ProviderState = {
@@ -59,8 +60,11 @@ export default function AnalyticsController() {
 
     const refresh = () => {
       const currentUrl = new URL(window.location.href);
+      const analyticsGranted = readPrefs()?.analytics === true;
+      if (analyticsGranted) captureAttribution();
+      else clearAttribution();
       const permitted =
-        readPrefs()?.analytics === true && isAnalyticsPageEligible(currentUrl);
+        analyticsGranted && isAnalyticsPageEligible(currentUrl);
 
       if (!permitted) {
         window.__rcsAnalyticsActive = false;
@@ -93,6 +97,7 @@ export default function AnalyticsController() {
           : readPrefs()?.analytics === true;
 
       if (!analyticsGranted) {
+        clearAttribution();
         if (providersMayBeInitialized) {
           stopProviders();
           window.location.reload();
@@ -111,6 +116,7 @@ export default function AnalyticsController() {
       if (!event.persisted) return;
 
       const currentUrl = new URL(window.location.href);
+      if (readPrefs()?.analytics !== true) clearAttribution();
       const permitted =
         readPrefs()?.analytics === true && isAnalyticsPageEligible(currentUrl);
       if (!permitted && providersMayBeInitialized) {
@@ -124,19 +130,23 @@ export default function AnalyticsController() {
     const checkStoredConsent = () => {
       if (
         document.visibilityState !== "visible" ||
-        !providersMayBeInitialized ||
         readPrefs()?.analytics === true
       ) {
         return;
       }
 
+      clearAttribution();
+      if (!providersMayBeInitialized) return;
       stopProviders();
       window.location.reload();
     };
 
-    const removeNavigationGuard = installAnalyticsNavigationGuard(() => {
-      if (providersMayBeInitialized) stopProviders();
-    });
+    const removeNavigationGuard = installAnalyticsNavigationGuard(
+      () => {
+        if (providersMayBeInitialized) stopProviders();
+      },
+      captureAttribution,
+    );
 
     window.addEventListener("cookie_consent_update", handleConsentUpdate);
     window.addEventListener("pageshow", handlePageShow);

@@ -40,6 +40,7 @@ function resolveDestination(href: string | URL | null | undefined) {
 
 export function installAnalyticsNavigationGuard(
   stopInitializedProviders: () => void,
+  onNavigate?: () => void,
 ) {
   if (isGuardInstalled) return () => {};
 
@@ -100,6 +101,7 @@ export function installAnalyticsNavigationGuard(
       const result = original.apply(this, args);
       if (destination) {
         lastUrl = destination;
+        onNavigate?.();
       }
       return result;
     };
@@ -181,6 +183,7 @@ export function installAnalyticsNavigationGuard(
       updateAhrefsPageLocation(destination);
       updateGooglePageContext(destination, lastUrl);
       lastUrl = destination;
+      onNavigate?.();
       return;
     }
 

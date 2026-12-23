@@ -20,6 +20,32 @@ You can start editing the page by modifying `app/page.js`. The page auto-updates
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
+## Database schema reference
+
+Prisma is configured for introspection only; the application continues to use
+`mysql2`. The CLI loads local Next.js environment files and uses the existing
+`OVH_DB_*` connection settings. It requires TLS with certificate validation;
+set `OVH_DB_SSL_CA` to the local CA certificate path if needed.
+
+Before introspecting, confirm OVH's TLS and CA requirements and use a
+least-privilege, read-only database account. After approval, run
+`pnpm exec prisma db pull` to update `prisma/schema.prisma`. Review the schema
+and CLI output before sharing them. Do not commit credentials or environment
+files.
+
+## Marketing attribution
+
+With analytics consent, the first eligible landing in a tab is retained in
+session storage. Approved campaign identifiers and other allowed values are
+configured in `lib/analytics/attribution-config.ts`; add campaign and content
+identifiers there before using them. Search terms are not stored. Attribution is
+cleared when analytics consent is withdrawn. Only approved static landing paths
+are recorded; dynamic paths are excluded. This does not send an analytics event
+or attach attribution to a lead.
+
+The allowlists and existing URL filters minimize PII exposure but are not a
+universal PII detection guarantee.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:
