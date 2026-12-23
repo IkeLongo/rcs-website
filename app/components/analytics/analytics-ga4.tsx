@@ -23,9 +23,9 @@ export default function AnalyticsGA4({
     window.dataLayer = window.dataLayer || [];
     window.gtag =
       window.gtag ||
-      ((...args: unknown[]) => {
-        window.dataLayer?.push(args);
-      });
+      function gtag(_command: string, ..._args: unknown[]) {
+        window.dataLayer?.push(arguments);
+      };
 
     window.gtag("consent", "default", {
       analytics_storage: "granted",
