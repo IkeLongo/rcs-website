@@ -70,7 +70,9 @@ export default function CookiePreferences({ isOpen, onClose }: PreferencesModalP
             <strong>Ensure core site functionality</strong> (preferences cookies)
           </li>
           <li>
-            <strong>Measure website usage and performance</strong> using Google Analytics and Microsoft Clarity (analytics cookies)
+            <strong>Measure website usage and performance</strong> using Google
+            Analytics, Microsoft Clarity, and Ahrefs Analytics (analytics
+            cookies)
           </li>
         </ol>
 

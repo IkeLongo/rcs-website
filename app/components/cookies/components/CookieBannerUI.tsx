@@ -68,11 +68,12 @@ export default function CookieBannerUI() {
         }
       >
         <p className="text-left">
-          We use cookies to ensure the website functions properly and, with 
-          your permission, to analyze how visitors use the site using tools 
-          like Google Analytics and Microsoft Clarity. This helps us understand 
-          site performance and improve the user experience. We do not use cookies 
-          for advertising or marketing purposes, and we do not sell visitor data.
+          We use cookies to ensure the website functions properly and, with
+          your permission, to analyze how visitors use the site using tools like
+          Google Analytics, Microsoft Clarity, and Ahrefs Analytics. This helps
+          us understand site performance and improve the user experience. We do
+          not use cookies for advertising or marketing purposes, and we do not
+          sell visitor data.
         </p>
       </Drawer>
     </>

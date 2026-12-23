@@ -1,7 +1,6 @@
 // app/layout.tsx
 
-import AnalyticsGA4 from "@/app/components/analytics/analytics-ga4";
-import ClarityScript from "@/app/components/analytics/microsoft-clarity";
+import AnalyticsController from "@/app/components/analytics/analytics-controller";
 import { ReactNode, Suspense } from "react";
 import { AnalyticsProvider } from "@/app/components/analytics/analytics-provider";
 import CookieBanner from "@/app/components/cookies/components/CookieBannerUI";
@@ -53,14 +52,10 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en">
-      <head>
-        <script src="https://analytics.ahrefs.com/analytics.js" data-key="YvtVvAh3G5ErmXjBQTesMQ" async></script>
-        <ClarityScript />
-      </head>
       <body
         className={`${mavenPro.className} ${sourceSans3.className} antialiased overflow-x-hidden bg-navy-500`}
       >
-        <AnalyticsGA4 />
+        <AnalyticsController />
         <Suspense fallback={null}>
           <CookieBanner />
         </Suspense>

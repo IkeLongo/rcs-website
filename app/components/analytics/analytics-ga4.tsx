@@ -1,111 +1,66 @@
-// /app/components/analytics/AnalyticsGA4.tsx
-
 "use client";
 
-import Script from "next/script";
 import { useEffect } from "react";
-import Cookies from "js-cookie";
 
 const GA_ID = process.env.NEXT_PUBLIC_GA_ID;
+const SCRIPT_ID = "google-analytics-script";
 
-type CookiePrefs = {
-  preferences: boolean;
-  analytics: boolean;
-};
-
-const COOKIE_KEY = "cookiePreferences";
-
-function safeParsePrefs(raw: string | undefined): CookiePrefs | null {
-  if (!raw) return null;
-  try {
-    const parsed = JSON.parse(raw);
-    if (
-      typeof parsed?.preferences === "boolean" &&
-      typeof parsed?.analytics === "boolean"
-    ) {
-      return parsed as CookiePrefs;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-export default function AnalyticsGA4() {
-  // 1) Listen for consent updates (from banner/modal)
+export default function AnalyticsGA4({
+  enabled,
+  pageLocation,
+  pageReferrer,
+  pageTitle,
+}: {
+  enabled: boolean;
+  pageLocation: string;
+  pageReferrer: string;
+  pageTitle: string;
+}) {
   useEffect(() => {
-    const onConsentUpdate = (e: Event) => {
-      const detail = (e as CustomEvent<CookiePrefs>).detail;
-      if (!detail) return;
+    if (!enabled || !GA_ID || window.__rcsGa4Status) return;
 
-      window.gtag?.("consent", "update", {
-        analytics_storage: detail.analytics ? "granted" : "denied",
-        ad_storage: "denied",
-        ad_user_data: "denied",
-        ad_personalization: "denied"
+    window.__rcsGa4Status = "loading";
+    window.dataLayer = window.dataLayer || [];
+    window.gtag =
+      window.gtag ||
+      ((...args: unknown[]) => {
+        window.dataLayer?.push(args);
       });
-    };
 
-    window.addEventListener("cookie_consent_update", onConsentUpdate as EventListener);
-    return () => {
-      window.removeEventListener("cookie_consent_update", onConsentUpdate as EventListener);
-    };
-  }, []);
-
-  // 2) Upgrade immediately if consent already exists
-  useEffect(() => {
-    const prefs = safeParsePrefs(Cookies.get(COOKIE_KEY));
-    if (!prefs) return;
-
-    window.gtag?.("consent", "update", {
-      analytics_storage: prefs.analytics ? "granted" : "denied",
+    window.gtag("consent", "default", {
+      analytics_storage: "granted",
       ad_storage: "denied",
       ad_user_data: "denied",
-      ad_personalization: "denied"
+      ad_personalization: "denied",
     });
-  }, []);
+    window.gtag("js", new Date());
 
-  if (!GA_ID) return null;
+    const initialize = () => {
+      if (window.__rcsGa4Status !== "loading") return;
 
-  return (
-    <>
-      {/* MUST run first */}
-      <Script id="ga-consent-defaults" strategy="beforeInteractive">
-        {`
-          window.dataLayer = window.dataLayer || [];
-          function gtag(){dataLayer.push(arguments);}
-          window.gtag = gtag;
+      window.__rcsReassertAnalyticsNavigationGuard?.();
+      window.gtag?.("config", GA_ID, {
+        anonymize_ip: true,
+        allow_google_signals: false,
+        send_page_view: true,
+        page_location: pageLocation,
+        page_referrer: pageReferrer,
+        page_title: pageTitle,
+      });
+      window.__rcsGa4Status = "ready";
+    };
 
-          // Advanced Consent Mode: Sends cookieless pings even when denied
-          gtag('consent', 'default', {
-            analytics_storage: 'denied',
-            ad_storage: 'denied',
-            ad_user_data: 'denied',
-            ad_personalization: 'denied',
-            functionality_storage: 'granted',
-            security_storage: 'granted',
-            wait_for_update: 500,
-            url_passthrough: true,
-            ads_data_redaction: true
-          });
-        `}
-      </Script>
+    const script = document.createElement("script");
+    script.id = SCRIPT_ID;
+    script.async = true;
+    script.src = `https://www.googletagmanager.com/gtag/js?id=${GA_ID}`;
+    script.onload = initialize;
+    script.onerror = () => {
+      window.__rcsGa4Status = "failed";
+      console.error("GA4 script failed to load.");
+    };
+    document.head.appendChild(script);
+  }, [enabled, pageLocation, pageReferrer, pageTitle]);
 
-      <Script
-        src={`https://www.googletagmanager.com/gtag/js?id=${GA_ID}`}
-        strategy="afterInteractive"
-      />
-
-      <Script id="ga-init" strategy="afterInteractive">
-        {`
-          gtag('js', new Date());
-          gtag('config', '${GA_ID}', {
-            anonymize_ip: true,
-            allow_google_signals: false,
-            send_page_view: true
-          });
-        `}
-      </Script>
-    </>
-  );
+  return null;
 }

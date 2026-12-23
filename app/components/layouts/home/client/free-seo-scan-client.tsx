@@ -280,6 +280,7 @@ export default function FreeSeoScanClient() {
               id="scan-url"
               type="text"
               inputMode="url"
+              data-clarity-mask="true"
               placeholder="example.com"
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
@@ -380,7 +381,12 @@ export default function FreeSeoScanClient() {
 
               <div className="flex flex-col items-start lg:items-end justify-end self-start lg:self-end">
                 <p className="!text-sm !text-gray-950">Scanned</p>
-                <p className="font-semibold !text-sm !text-gray-950 break-all">{scan.url}</p>
+                <p
+                  className="font-semibold !text-sm !text-gray-950 break-all"
+                  data-clarity-mask="true"
+                >
+                  {scan.url}
+                </p>
               </div>
             </div>
           </div>

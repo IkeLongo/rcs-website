@@ -1,25 +1,47 @@
-// ui/components/analytics/ClarityScript.tsx
-
 "use client";
 
-import Script from "next/script";
+import { useEffect } from "react";
 
 const CLARITY_ID = "vrnr0vjw3i";
+const SCRIPT_ID = "clarity-script";
 
-export default function ClarityScript() {
-  return (
-    <Script
-      id="clarity-script"
-      strategy="afterInteractive"
-      dangerouslySetInnerHTML={{
-        __html: `
-          (function(c,l,a,r,i,t,y){
-              c[a]=c[a]||function(){(c[a].q=c[a].q||[]).push(arguments)};
-              t=l.createElement(r);t.async=1;t.src="https://www.clarity.ms/tag/"+i;
-              y=l.getElementsByTagName(r)[0];y.parentNode.insertBefore(t,y);
-          })(window, document, "clarity", "script", "${CLARITY_ID}");
-        `,
-      }}
-    />
-  );
+type ClarityQueue = ((command: string, ...args: unknown[]) => void) & {
+  q?: unknown[][];
+};
+
+export default function ClarityScript({ enabled }: { enabled: boolean }) {
+  useEffect(() => {
+    if (!enabled || window.__rcsClarityStatus) return;
+
+    window.__rcsClarityStatus = "loading";
+
+    if (!window.clarity) {
+      const queue: ClarityQueue = (...args) => {
+        queue.q = queue.q || [];
+        queue.q.push(args);
+      };
+      window.clarity = queue;
+    }
+
+    window.clarity("consentv2", {
+      ad_Storage: "denied",
+      analytics_Storage: "granted",
+    });
+
+    const script = document.createElement("script");
+    script.id = SCRIPT_ID;
+    script.async = true;
+    script.src = `https://www.clarity.ms/tag/${CLARITY_ID}`;
+    script.onload = () => {
+      window.__rcsClarityStatus = "ready";
+      window.__rcsReassertAnalyticsNavigationGuard?.();
+    };
+    script.onerror = () => {
+      window.__rcsClarityStatus = "failed";
+      console.error("Microsoft Clarity script failed to load.");
+    };
+    document.head.appendChild(script);
+  }, [enabled]);
+
+  return null;
 }
