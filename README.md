@@ -23,12 +23,17 @@ This project uses [`next/font`](https://nextjs.org/docs/app/building-your-applic
 ## Database schema reference
 
 Prisma is configured for introspection only; the application continues to use
-`mysql2`. The CLI loads local Next.js environment files and uses the existing
-`OVH_DB_*` connection settings. It requires TLS with certificate validation;
-set `OVH_DB_SSL_CA` to the local CA certificate path if needed.
+`mysql2`. The CLI loads local Next.js environment files and requires
+`PRISMA_DB_HOST`, `PRISMA_DB_PORT`, `PRISMA_DB_USER`, `PRISMA_DB_PASS`, and
+`PRISMA_DB_SCHEMA`. Use the dedicated read-only introspection account and the
+`rivercity_db` schema; Prisma does not use the application's `OVH_DB_*`
+credentials.
 
-Before introspecting, confirm OVH's TLS and CA requirements and use a
-least-privilege, read-only database account. After approval, run
+Before introspecting, establish an encrypted SSH tunnel from `127.0.0.1:3307`
+to MySQL's loopback interface on the database VPS, and verify the SSH host key.
+The Prisma host and port must be `127.0.0.1` and `3307`; the CLI relies on the
+tunnel rather than MySQL TLS. Keep the tunnel active while running the CLI.
+After approval, run
 `pnpm exec prisma db pull` to update `prisma/schema.prisma`. Review the schema
 and CLI output before sharing them. Do not commit credentials or environment
 files.

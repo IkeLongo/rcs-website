@@ -5,36 +5,30 @@ loadEnvConfig(process.cwd(), true);
 
 function requiredEnv(name: string): string {
   const value = process.env[name];
-  if (!value) {
+  if (!value || !value.trim()) {
     throw new Error(`Missing required environment variable: ${name}`);
   }
   return value;
 }
 
-const host = requiredEnv("OVH_DB_HOST");
-const port = requiredEnv("OVH_DB_PORT");
+const host = requiredEnv("PRISMA_DB_HOST");
+const port = requiredEnv("PRISMA_DB_PORT");
+const user = requiredEnv("PRISMA_DB_USER");
+const password = requiredEnv("PRISMA_DB_PASS");
+const schema = requiredEnv("PRISMA_DB_SCHEMA");
 if (
-  /[/?#@\\\s]/.test(host) ||
-  !/^\d+$/.test(port) ||
-  Number(port) < 1 ||
-  Number(port) > 65535
+  host !== "127.0.0.1" ||
+  port !== "3307" ||
+  user !== "rcc_introspection" ||
+  schema !== "rivercity_db"
 ) {
-  throw new Error("Invalid OVH database host or port.");
+  throw new Error("Invalid Prisma database connection settings.");
 }
 
-let url: URL;
-try {
-  url = new URL(`mysql://${host}:${port}`);
-} catch {
-  throw new Error("Invalid OVH database host or port.");
-}
-url.username = encodeURIComponent(requiredEnv("OVH_DB_USER"));
-url.password = encodeURIComponent(requiredEnv("OVH_DB_PASS"));
-url.pathname = `/${encodeURIComponent(requiredEnv("OVH_DB_SCHEMA"))}`;
-url.searchParams.set("sslaccept", "strict");
-if (process.env.OVH_DB_SSL_CA) {
-  url.searchParams.set("sslcert", process.env.OVH_DB_SSL_CA);
-}
+const url = new URL(`mysql://${host}:${port}`);
+url.username = encodeURIComponent(user);
+url.password = encodeURIComponent(password);
+url.pathname = `/${encodeURIComponent(schema)}`;
 
 export default defineConfig({
   schema: "prisma/schema.prisma",

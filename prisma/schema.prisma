@@ -1,3 +1,195 @@
 datasource db {
   provider = "mysql"
 }
+
+model chat_faqs {
+  id                 Int            @id @default(autoincrement()) @db.UnsignedInt
+  question           String         @db.VarChar(255)
+  answer             String         @db.Text
+  category           String?        @db.VarChar(100)
+  related_service_id Int?           @db.UnsignedInt
+  is_active          Boolean        @default(true)
+  sort_order         Int            @default(0)
+  created_at         DateTime       @default(now()) @db.Timestamp(0)
+  updated_at         DateTime       @default(now()) @db.Timestamp(0)
+  chat_services      chat_services? @relation(fields: [related_service_id], references: [id], onUpdate: NoAction, map: "fk_chat_faqs_service")
+
+  @@index([related_service_id], map: "fk_chat_faqs_service")
+}
+
+model chat_lead_messages {
+  id         Int                     @id @default(autoincrement()) @db.UnsignedInt
+  lead_id    Int                     @db.UnsignedInt
+  role       chat_lead_messages_role @default(user)
+  message    String                  @db.Text
+  created_at DateTime                @default(now()) @db.Timestamp(0)
+  chat_leads chat_leads              @relation(fields: [lead_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_chat_lead_messages_lead")
+
+  @@index([lead_id], map: "fk_chat_lead_messages_lead")
+}
+
+model chat_leads {
+  id                 Int                  @id @default(autoincrement()) @db.UnsignedInt
+  first_name         String?              @db.VarChar(100)
+  last_name          String?              @db.VarChar(100)
+  email              String?              @db.VarChar(150)
+  phone              String?              @db.VarChar(50)
+  business_name      String?              @db.VarChar(150)
+  service_interest   String?              @db.VarChar(150)
+  project_summary    String?              @db.Text
+  status             String               @default("new") @db.VarChar(50)
+  source_page        String?              @db.VarChar(255)
+  ghl_synced         Boolean              @default(false)
+  created_at         DateTime             @default(now()) @db.Timestamp(0)
+  updated_at         DateTime             @default(now()) @db.Timestamp(0)
+  chat_lead_messages chat_lead_messages[]
+}
+
+model chat_routes {
+  id            Int             @id @default(autoincrement()) @db.UnsignedInt
+  label         String          @db.VarChar(100)
+  path          String          @db.VarChar(255)
+  full_url      String?         @db.VarChar(255)
+  purpose       String?         @db.VarChar(255)
+  is_active     Boolean         @default(true)
+  created_at    DateTime        @default(now()) @db.Timestamp(0)
+  chat_services chat_services[]
+}
+
+model chat_service_recommendations {
+  id                     Int           @id @default(autoincrement()) @db.UnsignedInt
+  trigger_phrase         String        @db.VarChar(255)
+  problem_summary        String?       @db.VarChar(255)
+  recommended_service_id Int           @db.UnsignedInt
+  recommendation_reason  String?       @db.Text
+  priority               Int           @default(1)
+  is_active              Boolean       @default(true)
+  created_at             DateTime      @default(now()) @db.Timestamp(0)
+  chat_services          chat_services @relation(fields: [recommended_service_id], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fk_chat_recommendations_service")
+
+  @@index([recommended_service_id], map: "fk_chat_recommendations_service")
+}
+
+model chat_services {
+  id                           Int                            @id @default(autoincrement()) @db.UnsignedInt
+  slug                         String                         @unique(map: "slug") @db.VarChar(100)
+  name                         String                         @db.VarChar(150)
+  short_description            String                         @db.VarChar(255)
+  long_description             String?                        @db.Text
+  starting_price               Decimal?                       @db.Decimal(10, 2)
+  pricing_notes                String?                        @db.VarChar(255)
+  timeline_notes               String?                        @db.VarChar(255)
+  ideal_for                    String?                        @db.VarChar(255)
+  cta_text                     String?                        @db.VarChar(100)
+  route_id                     Int?                           @db.UnsignedInt
+  is_active                    Boolean                        @default(true)
+  sort_order                   Int                            @default(0)
+  created_at                   DateTime                       @default(now()) @db.Timestamp(0)
+  updated_at                   DateTime                       @default(now()) @db.Timestamp(0)
+  chat_faqs                    chat_faqs[]
+  chat_service_recommendations chat_service_recommendations[]
+  chat_routes                  chat_routes?                   @relation(fields: [route_id], references: [id], onUpdate: NoAction, map: "fk_chat_services_route")
+
+  @@index([route_id], map: "fk_chat_services_route")
+}
+
+model contacts {
+  id         Int       @id @default(autoincrement())
+  name       String    @db.VarChar(100)
+  email      String    @db.VarChar(100)
+  phone      String?   @db.VarChar(20)
+  source     String?   @db.VarChar(50)
+  status     String?   @db.VarChar(50)
+  created_at DateTime? @default(now()) @db.Timestamp(0)
+  company    String?   @db.VarChar(100)
+}
+
+model newsletter_signups {
+  id                   BigInt                          @id @default(autoincrement()) @db.UnsignedBigInt
+  email                String                          @unique(map: "uniq_newsletter_email") @db.VarChar(255)
+  first_name           String?                         @db.VarChar(100)
+  consent_marketing    Boolean                         @default(false)
+  consent_at           DateTime?                       @db.DateTime(0)
+  source               String?                         @db.VarChar(50)
+  page_url             String?                         @db.VarChar(512)
+  brevo_status         newsletter_signups_brevo_status @default(pending)
+  brevo_error          String?                         @db.Text
+  brevo_contact_id     String?                         @db.VarChar(64)
+  created_at           DateTime                        @default(now()) @db.DateTime(0)
+  updated_at           DateTime                        @default(now()) @db.DateTime(0)
+  is_unsubscribed      Boolean                         @default(false)
+  unsubscribed_at      DateTime?                       @db.DateTime(0)
+  unsubscribe_reason   String?                         @db.VarChar(100)
+  unsubscribe_list_ids Json?
+  resubscribed_at      DateTime?                       @db.DateTime(0)
+  resubscribe_source   String?                         @db.VarChar(50)
+  report_token         String?                         @unique(map: "uniq_newsletter_report_token") @db.Char(64)
+  report_expires_at    DateTime?                       @db.DateTime(0)
+
+  @@index([brevo_status], map: "idx_newsletter_brevo_status")
+  @@index([created_at], map: "idx_newsletter_created")
+  @@index([report_expires_at], map: "idx_newsletter_report_expires_at")
+}
+
+model roles {
+  id          Int     @id @default(autoincrement())
+  name        String? @db.VarChar(50)
+  description String? @db.VarChar(255)
+}
+
+model seo_leads {
+  id                BigInt    @id @default(autoincrement()) @db.UnsignedBigInt
+  email             String    @db.VarChar(255)
+  url               String    @db.VarChar(2048)
+  seo_score         Int?      @db.TinyInt
+  perf_score        Int?      @db.TinyInt
+  best_score        Int?      @db.TinyInt
+  a11y_score        Int?      @db.TinyInt
+  issues_json       Json?
+  psi_meta_json     Json?
+  created_at        DateTime  @default(now()) @db.Timestamp(0)
+  report_token      String?   @unique(map: "uniq_report_token") @db.Char(64)
+  report_expires_at DateTime? @db.DateTime(0)
+
+  @@index([created_at], map: "idx_created_at")
+  @@index([email], map: "idx_email")
+  @@index([report_expires_at], map: "idx_report_expires_at")
+  @@index([url(length: 255)], map: "idx_url")
+}
+
+model user_accounts {
+  id               Int       @id @default(autoincrement())
+  user_id          Int?
+  provider         String?   @db.VarChar(50)
+  provider_user_id String?   @db.VarChar(255)
+  email            String?   @db.VarChar(255)
+  access_token     String?   @db.VarChar(255)
+  created_at       DateTime? @default(now()) @db.DateTime(0)
+  users            users?    @relation(fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction, map: "user_accounts_ibfk_1")
+
+  @@index([user_id], map: "user_id")
+}
+
+model users {
+  id            Int             @id @default(autoincrement())
+  first_name    String?         @db.VarChar(100)
+  last_name     String?         @db.VarChar(100)
+  email         String?         @unique(map: "email") @db.VarChar(255)
+  password_hash String?         @db.VarChar(255)
+  role_id       Int?
+  role_name     String?         @db.VarChar(50)
+  created_at    DateTime?       @default(now()) @db.DateTime(0)
+  user_accounts user_accounts[]
+}
+
+enum chat_lead_messages_role {
+  user
+  assistant
+  system
+}
+
+enum newsletter_signups_brevo_status {
+  pending
+  success
+  failed
+}
