@@ -51,6 +51,56 @@ or attach attribution to a lead.
 The allowlists and existing URL filters minimize PII exposure but are not a
 universal PII detection guarantee.
 
+## Unified contact backend
+
+`lib/contact/submission.ts` prepares a unified submission workflow but is not
+wired to either existing contact endpoint. Production has not been migrated;
+do not enable the workflow until the contact migration is approved and applied.
+It requires the current form's name, email, ten-digit phone, company, message,
+SMS-consent boolean, honeypot, form-load timestamp, and a UUID `submissionId`.
+Name and company are trimmed, email is lowercased, phone is reduced to digits,
+and message line endings are normalized before persistence and idempotency
+comparison. Message whitespace is preserved. SMS consent is recorded with
+server-generated UTC time and version `contact-form-v1` when granted. This
+version assumes the existing form's consent wording; update the version if
+that wording changes before the workflow is enabled.
+
+The future endpoint must pass `{ analyticsConsent: true }` only when the current
+analytics preference is granted. Otherwise optional attribution is omitted;
+invalid attribution is also omitted without blocking the inquiry. Changing
+normalized submission data, including retained attribution, for an existing UUID
+returns a conflict. Reuse the same UUID and payload for retries.
+
+Email and GHL are attempted only after commit; their statuses are independent
+and provider acceptance does not guarantee delivery. Retries never resend them.
+A crash or status-update failure can leave a delivery pending or processing
+and require manual reconciliation; an ambiguous commit should be retried with
+the same UUID. The future endpoint must map internal spam rejection without
+revealing the spam check, and must not report it as a captured inquiry internally.
+No GA4 event or GHL attribution field mapping is implemented.
+
+### Rehearsal integration tests
+
+The opt-in MySQL tests write synthetic `example.test` contacts and inquiries to
+the migrated rehearsal database. They mock email and GHL, print fixture emails
+and submission IDs for controlled cleanup, and do not delete records. Use the
+dedicated `rcc_rehearsal_app` account and verify the SSH tunnel points to the
+rehearsal server before running. Set `RCC_REHEARSAL_DB_HOST`,
+`RCC_REHEARSAL_DB_PORT`, `RCC_REHEARSAL_DB_USER`, `RCC_REHEARSAL_DB_PASS`,
+and `RCC_REHEARSAL_DB_SCHEMA` securely in the current environment; the harness
+does not load environment files or use production credentials. Then run in
+PowerShell:
+
+```powershell
+$env:RCC_RUN_REHEARSAL_TESTS = '1'
+try { node --test .\tests\contact\submission.integration.test.cjs }
+finally { Remove-Item Env:\RCC_RUN_REHEARSAL_TESTS }
+```
+
+The harness checks the exact host, port, user, schema, database identity, and
+required unique indexes before writing. Retain its output for cleanup; never
+put the password in a command, log, or repository file.
+
 ## Learn More
 
 To learn more about Next.js, take a look at the following resources:
