@@ -26,7 +26,8 @@ function load(entry, overrides, globals = {}) {
     modules.set(name, exports);
     vm.runInNewContext(source, {
       exports, require: requireModule, URL, Date, Buffer, AbortSignal,
-      console: { error() {} }, process: { env: {} }, ...globals,
+      console: { error() {}, info() {} }, ...globals,
+      process: { env: {}, stderr: { write() {} }, ...globals.process },
     }, { filename });
     return exports;
   }
@@ -145,26 +146,42 @@ function createDb({ race = false } = {}) {
 function setup(options = {}) {
   const db = createDb(options);
   const deliveries = [];
+  const errors = [];
   const outcomes = { email: "accepted", ghl: "accepted" };
   const module = load("@/lib/contact/submission", {
     "server-only": {},
-    "@/lib/db/mysql": db,
+    "@/lib/contact/database": {
+      getContactDatabase: () => {
+        if (options.databaseFailure) throw new Error("invalid rehearsal configuration");
+        return {
+          rehearsal: options.rehearsal === true,
+          rehearsalTestEmail: options.rehearsalTestEmail ?? null,
+          withTx: db.withTx,
+          async execute(sql, params) {
+            const [result] = await db.ovhPool.execute(sql, params);
+            return result;
+          },
+        };
+      },
+    },
     "@/lib/contact/delivery": {
-      async sendContactEmail(input) {
+      async sendContactEmail(input, deliveryOptions) {
         assert.ok(db.state.inquiries.has(input.submissionId), "email must run after commit");
         deliveries.push("email");
         if (outcomes.email instanceof Error) throw outcomes.email;
+        if (options.sendContactEmail) return options.sendContactEmail(input, deliveryOptions);
         return outcomes.email;
       },
       async sendContactToGhl(input) {
         assert.ok(db.state.inquiries.has(input.submissionId), "GHL must run after commit");
         deliveries.push("ghl");
         if (outcomes.ghl instanceof Error) throw outcomes.ghl;
+        if (options.sendContactToGhl) return options.sendContactToGhl(input);
         return outcomes.ghl;
       },
     },
-  });
-  return { ...db, deliveries, outcomes, submit: module.submitContactInquiry };
+  }, { process: { stderr: { write: (message) => errors.push(message) } } });
+  return { ...db, deliveries, errors, outcomes, submit: module.submitContactInquiry };
 }
 
 test("captures a complete inquiry after commit and preserves returning contact metadata", async () => {
@@ -213,12 +230,13 @@ test("equivalent retries return existing status without a contact update or rede
   assert.equal(env.state.calls.slice(before).some((call) => call.sql.includes("INSERT INTO")), false);
 });
 
-test("reusing a submission ID with a changed payload or attribution returns conflict", async () => {
+test("reusing a submission ID with changed inquiry details returns conflict", async () => {
   const env = setup();
   await env.submit(form({ attribution: attribution() }), { analyticsConsent: true });
   assert.equal((await env.submit(form({ message: "Different", attribution: attribution() }), { analyticsConsent: true })).kind, "submission_conflict");
-  assert.equal((await env.submit(form({ attribution: attribution({ utm_source: "bing" }) }), { analyticsConsent: true })).kind, "submission_conflict");
+  assert.equal((await env.submit(form({ attribution: attribution({ utm_source: "bing" }) }), { analyticsConsent: true })).kind, "existing");
   assert.equal((await env.submit(form({ smsConsent: false, attribution: attribution() }), { analyticsConsent: true })).kind, "submission_conflict");
+  assert.equal(env.state.inquiries.get(id).utm_source, "google");
   assert.equal(env.deliveries.length, 2);
 });
 
@@ -265,21 +283,29 @@ test("rejects malformed, oversized, and missing required fields before persisten
     { phone: "123-letters-4567890" }, { phone: "123456789" }, { phone: "++2105550101" },
     { company: "" }, { company: "x".repeat(101) }, { name: "\ud800" }, { message: " " },
     { message: "\ud800" },
-    { message: "é".repeat(32768) }, { smsConsent: "false" }, { unexpected: "value" },
+    { message: "é".repeat(5001) }, { smsConsent: "false" }, { unexpected: "value" },
   ];
   for (const input of cases) assert.equal((await env.submit(form(input))).kind, "validation_failure");
   assert.equal(env.state.calls.length, 0);
   assert.equal(env.deliveries.length, 0);
 });
 
-test("accepts database length boundaries and preserves message whitespace", async () => {
+test("accepts the 5000-character boundary and preserves message whitespace", async () => {
   const env = setup();
-  const message = "é".repeat(32767) + "x";
-  assert.equal(Buffer.byteLength(message, "utf8"), 65535);
+  const message = "😀".repeat(5000);
   const result = await env.submit(form({ name: "😀".repeat(100), message }));
   assert.equal(result.kind, "captured");
   assert.equal(env.state.inquiries.get(id).name, "😀".repeat(100));
   assert.equal(env.state.inquiries.get(id).message, message);
+});
+
+test("consent withdrawal permits an identical retry without changing stored attribution", async () => {
+  const env = setup();
+  await env.submit(form({ attribution: attribution() }), { analyticsConsent: true });
+  const result = await env.submit(form({ attribution: undefined }), { analyticsConsent: false });
+  assert.equal(result.kind, "existing");
+  assert.equal(env.state.inquiries.get(id).utm_source, "google");
+  assert.equal(env.deliveries.length, 2);
 });
 
 test("honeypot and invalid, future, or too-fast timestamps are spam, not captures", async () => {
@@ -330,6 +356,83 @@ test("independent integration failures do not undo capture or trigger retry", as
   }
 });
 
+test("rehearsal capture records simulated delivery without invoking providers", async () => {
+  const env = setup({ rehearsal: true });
+  const result = await env.submit(form());
+  assert.equal(result.kind, "captured");
+  assert.equal(result.email.status, "accepted");
+  assert.equal(result.ghl.status, "accepted");
+  assert.equal(env.state.inquiries.get(id).email_status, "accepted");
+  assert.equal(env.state.inquiries.get(id).ghl_status, "accepted");
+  assert.deepEqual(env.deliveries, []);
+  assert.equal((await env.submit(form())).kind, "existing");
+  assert.deepEqual(env.deliveries, []);
+});
+
+test("invalid rehearsal configuration fails capture before writes or provider calls", async () => {
+  const env = setup({ databaseFailure: true });
+  assert.equal((await env.submit(form())).kind, "persistence_failure");
+  assert.equal(env.state.calls.length, 0);
+  assert.deepEqual(env.deliveries, []);
+  assert.deepEqual(env.errors, ["[contact] Inquiry persistence or database connection failed.\n"]);
+});
+
+test("real rehearsal rejects nonmatching email and SMS consent before any writes or deliveries", async () => {
+  for (const input of [
+    { email: "other@example.test", smsConsent: false },
+    { email: "jane@example.com", smsConsent: true },
+    { email: "other@example.test", smsConsent: true },
+  ]) {
+    const env = setup({ rehearsal: true, rehearsalTestEmail: "jane@example.com" });
+    assert.equal((await env.submit(form(input))).kind, "validation_failure");
+    assert.equal(env.state.calls.length, 0);
+    assert.deepEqual(env.deliveries, []);
+  }
+});
+
+test("real rehearsal uses test recipient for email and GHL after commit, once only", async () => {
+  const mails = [];
+  const webhooks = [];
+  const delivery = load("@/lib/contact/delivery", {
+    "server-only": {},
+    "@react-email/render": { render: async () => "<html>test</html>" },
+    "nodemailer": { createTransport: () => ({ sendMail: async (message) => {
+      mails.push(message);
+      return { accepted: ["jane@example.com"], rejected: [] };
+    } }) },
+    "react": { createElement: () => ({}) },
+    "@/lib/email/contact/contact-form-submission": { ContactFormSubmissionEmail() {} },
+  }, {
+    process: { env: {
+      SMTP_HOST: "smtp.invalid", SMTP_PORT: "587", SMTP_USER: "user", SMTP_PASS: "pass",
+      SMTP_FROM: "sender@example.test", SMTP_CONTACT_EMAIL: "production-admin@example.test",
+      GHL_WEBHOOK_URL_CONTACT_FORM: "https://example.invalid/webhook",
+    } },
+    fetch: async (_url, options) => {
+      webhooks.push(JSON.parse(options.body));
+      return { ok: true, status: 200 };
+    },
+  });
+  const env = setup({
+    rehearsal: true, rehearsalTestEmail: "jane@example.com",
+    sendContactEmail: delivery.sendContactEmail, sendContactToGhl: delivery.sendContactToGhl,
+  });
+  const request = form({ smsConsent: false });
+  const result = await env.submit(request);
+  assert.equal(result.kind, "captured");
+  assert.equal(result.email.status, "accepted");
+  assert.equal(result.ghl.status, "accepted");
+  assert.equal(mails.length, 1);
+  assert.equal(mails[0].to, "jane@example.com");
+  assert.equal(webhooks.length, 1);
+  assert.equal(webhooks[0].email, "jane@example.com");
+  assert.equal(webhooks[0].smsConsent, false);
+  assert.deepEqual(webhooks[0].tags, ["website-contact-form-inquiry"]);
+  assert.equal((await env.submit(request)).kind, "existing");
+  assert.equal(mails.length, 1);
+  assert.equal(webhooks.length, 1);
+});
+
 test("tracking errors are explicit and a failed claim does not call that provider", async () => {
   const env = setup();
   env.state.failTracking = "email:claim";
@@ -340,6 +443,7 @@ test("tracking errors are explicit and a failed claim does not call that provide
   assert.equal(result.ghl.status, "accepted");
   assert.deepEqual(env.deliveries, ["ghl"]);
   assert.equal(env.state.inquiries.get(id).email_status, "pending");
+  assert.deepEqual(env.errors, ["[contact] Could not record email delivery attempt.\n"]);
 });
 
 test("a failed outcome update reports unknown without resending the provider request", async () => {
@@ -351,12 +455,14 @@ test("a failed outcome update reports unknown without resending the provider req
   assert.equal(result.ghl.status, "unknown");
   assert.equal(result.ghl.trackingError, true);
   assert.equal(env.state.inquiries.get(id).ghl_status, "processing");
+  assert.deepEqual(env.errors, ["[contact] Could not record ghl delivery outcome.\n"]);
   assert.equal((await env.submit(form())).kind, "existing");
   assert.equal(env.deliveries.length, 2);
 });
 
 test("delivery adapters preserve the webhook contract and report provider outcomes", async () => {
   const calls = [];
+  const errors = [];
   let response = { ok: true, status: 200 };
   let mailOutcome = { accepted: ["admin@example.test"], rejected: [] };
   let networkError = false;
@@ -371,14 +477,17 @@ test("delivery adapters preserve the webhook contract and report provider outcom
     "react": { createElement: () => ({}) },
     "@/lib/email/contact/contact-form-submission": { ContactFormSubmissionEmail() {} },
   }, {
-    process: { env: {
-      SMTP_HOST: "smtp.invalid", SMTP_PORT: "587", SMTP_USER: "user", SMTP_PASS: "pass",
-      SMTP_FROM: "sender@example.test", SMTP_CONTACT_EMAIL: "admin@example.test",
-      GHL_WEBHOOK_URL_CONTACT_FORM: "https://example.invalid/webhook",
-    } },
+    process: {
+      env: {
+        SMTP_HOST: "smtp.invalid", SMTP_PORT: "587", SMTP_USER: "user", SMTP_PASS: "pass",
+        SMTP_FROM: "sender@example.test", SMTP_CONTACT_EMAIL: "admin@example.test",
+        GHL_WEBHOOK_URL_CONTACT_FORM: "https://example.invalid/webhook",
+      },
+      stderr: { write: (message) => errors.push(message) },
+    },
     fetch: async (url, options) => {
       calls.push({ url, options });
-      if (networkError) throw new Error("connection lost");
+      if (networkError) throw new Error("private provider details");
       return response;
     },
   });
@@ -387,12 +496,16 @@ test("delivery adapters preserve the webhook contract and report provider outcom
     company: "Example Co", message: "Hello", smsConsent: true, attribution: attribution(),
   };
   assert.equal(await delivery.sendContactEmail(input), "accepted");
+  assert.equal(calls.find((call) => call.mail).mail.to, "admin@example.test");
   assert.equal(await delivery.sendContactToGhl(input), "accepted");
   const payload = JSON.parse(calls.find((call) => call.options).options.body);
   assert.deepEqual(payload, {
     name: input.name, email: input.email, phone: input.phone, company: input.company,
     message: input.message, source: "Website Contact Form - Inquiry", status: "new",
     smsConsent: true, tags: ["website-contact-form-inquiry", "sms-consent-given"],
+    submissionId: id, utmSource: "google", utmMedium: "cpc",
+    utmCampaign: "tracking_validation", utmContent: "ad_a",
+    landingPage: "/contact", referringDomain: "google.com",
   });
   response = { ok: false, status: 400 };
   assert.equal(await delivery.sendContactToGhl(input), "failed");
@@ -400,8 +513,65 @@ test("delivery adapters preserve the webhook contract and report provider outcom
   assert.equal(await delivery.sendContactToGhl(input), "unknown");
   networkError = true;
   assert.equal(await delivery.sendContactToGhl(input), "unknown");
-  mailOutcome = Object.assign(new Error("rejected"), { responseCode: 550 });
+  mailOutcome = { accepted: [], rejected: ["private@example.test"] };
   assert.equal(await delivery.sendContactEmail(input), "failed");
-  mailOutcome = new Error("connection lost");
+  mailOutcome = Object.assign(new Error("private credentials"), { responseCode: 550 });
+  assert.equal(await delivery.sendContactEmail(input), "failed");
+  mailOutcome = new Error("private credentials");
   assert.equal(await delivery.sendContactEmail(input), "unknown");
+  assert.deepEqual(errors, [
+    "[contact] GHL webhook did not confirm acceptance.\n",
+    "[contact] GHL webhook did not confirm acceptance.\n",
+    "[contact] GHL webhook outcome is unknown.\n",
+    "[contact] Email provider did not confirm acceptance.\n",
+    "[contact] Email provider did not confirm acceptance.\n",
+    "[contact] Email provider did not confirm acceptance.\n",
+  ]);
+});
+
+test("GHL receives only consented, validated attribution from the persisted inquiry", async () => {
+  for (const [label, submittedAttribution, consent, expectedAttribution] of [
+    ["full", attribution(), true, {
+      utmSource: "google", utmMedium: "cpc", utmCampaign: "tracking_validation",
+      utmContent: "ad_a", landingPage: "/contact", referringDomain: "google.com",
+    }],
+    ["partial", attribution({ utm_medium: null, utm_content: null, referring_domain: null }), true, {
+      utmSource: "google", utmCampaign: "tracking_validation", landingPage: "/contact",
+    }],
+    ["denied", attribution(), false, {}],
+    ["invalid", attribution({ utm_source: "person@example.com" }), true, {}],
+  ]) {
+    const calls = [];
+    const delivery = load("@/lib/contact/delivery", {
+      "server-only": {},
+      "@react-email/render": {},
+      "nodemailer": {},
+      "react": {},
+      "@/lib/email/contact/contact-form-submission": {},
+    }, {
+      process: { env: { GHL_WEBHOOK_URL_CONTACT_FORM: "https://example.invalid/webhook" } },
+      fetch: async (_url, options) => {
+        calls.push(JSON.parse(options.body));
+        return { ok: true, status: 200 };
+      },
+    });
+    const env = setup({ sendContactToGhl: delivery.sendContactToGhl });
+    const request = form({ attribution: submittedAttribution, submissionId: id.toUpperCase(), smsConsent: false });
+    const result = await env.submit(request, { analyticsConsent: consent });
+    assert.equal(result.kind, "captured", label);
+    assert.equal(result.ghl.status, "accepted", label);
+    const row = env.state.inquiries.get(id);
+    assert.equal(row.utm_source, expectedAttribution.utmSource ?? null, label);
+    assert.equal(row.landing_page, expectedAttribution.landingPage ?? null, label);
+    assert.deepEqual(calls, [{
+      name: "Jane Doe", email: "jane@example.com", phone: "2105550101",
+      company: "Example Co", message: " Hello\nworld ",
+      source: "Website Contact Form - Inquiry", status: "new",
+      smsConsent: false, tags: ["website-contact-form-inquiry"],
+      submissionId: id, ...expectedAttribution,
+    }], label);
+    assert.equal((await env.submit(request, { analyticsConsent: consent })).kind, "existing", label);
+    assert.equal(calls.length, 1, label);
+    assert.equal(env.state.inquiries.get(id).ghl_status, "accepted", label);
+  }
 });

@@ -6,6 +6,8 @@ import { useId } from "react";
 import { cn } from "@/lib/utils";
 import { motion } from "motion/react";
 import confetti from "canvas-confetti";
+import { createContactSubmissionManager } from "@/lib/contact/client-submission";
+import { MAX_CONTACT_MESSAGE_CHARACTERS } from "@/lib/contact/constants";
 
 export function ContactFormGridWithDetails() {
   const [name, setName] = useState("");
@@ -18,8 +20,15 @@ export function ContactFormGridWithDetails() {
   const [consentChecked, setConsentChecked] = useState(false);
   const [phoneError, setPhoneError] = useState("");
   const [emailError, setEmailError] = useState("");
+  const [messageError, setMessageError] = useState("");
+  const [errorMessage, setErrorMessage] = useState("Please try again or email us directly.");
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [website, setWebsite] = useState(""); // honeypot
   const loadTimeRef = React.useRef<number>(0);
+  const inFlightRef = React.useRef(false);
+  const submissionRef = React.useRef<ReturnType<typeof createContactSubmissionManager> | null>(null);
+  if (!submissionRef.current) submissionRef.current = createContactSubmissionManager();
+  const submissionManager = submissionRef.current;
 
   React.useEffect(() => {
     loadTimeRef.current = Date.now();
@@ -38,14 +47,13 @@ export function ContactFormGridWithDetails() {
   const handleSubmit: React.FormEventHandler<HTMLFormElement> = async (e) => {
     e.preventDefault();
     e.stopPropagation(); // Prevent event bubbling
-    // console.log("Form submitted - preventDefault called");
-    // console.log("Event defaultPrevented:", e.defaultPrevented);
-    // console.log("Message value before sending:", message);
-    // console.log("Message length:", message?.length);
+    if (inFlightRef.current) return;
     setStatus("");
     setSubmitted(false);
     setPhoneError("");
     setEmailError("");
+    setMessageError("");
+    setErrorMessage("Please try again or email us directly.");
 
     // Honeypot: silently fake success so bots don't know they're blocked
     if (website) {
@@ -73,22 +81,24 @@ export function ContactFormGridWithDetails() {
       return;
     }
 
-    const formData = { name, email, phone, company, message };
+    if (!name.trim() || !company.trim() || !message.trim()) {
+      setErrorMessage("Please complete all contact fields.");
+      setStatus("error");
+      return;
+    }
+    if (Array.from(message).length > MAX_CONTACT_MESSAGE_CHARACTERS) {
+      setMessageError(`Message must be ${MAX_CONTACT_MESSAGE_CHARACTERS} characters or fewer.`);
+      return;
+    }
+
+    inFlightRef.current = true;
+    setIsSubmitting(true);
     try {
-      // Send admin notification
-      const spamPayload = { _hp: website, _t: loadTimeRef.current };
-      const contactRes = await fetch("/api/contact", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, phone, company, message, ...spamPayload }),
+      const result = await submissionManager.submit({
+        name, email, phone, company, message, smsConsent: consentChecked,
+        _hp: website, _t: loadTimeRef.current,
       });
-      // Send client confirmation and store contact
-      const leadRes = await fetch("/api/contact/lead", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, phone, company, message, smsConsent: consentChecked, ...spamPayload }),
-      });
-      if (contactRes.ok && leadRes.ok) {
+      if (result === "captured" || result === "existing" || result === "received") {
         setStatus("success");
         setSubmitted(true);
         setName("");
@@ -99,12 +109,24 @@ export function ContactFormGridWithDetails() {
         setConsentChecked(false);
         fireConfetti(2000);
       } else {
+        if (result === "edited" || result === "conflict") {
+          setErrorMessage("We may have received your earlier inquiry. Restore its original details and retry, or email us before sending a different inquiry.");
+        } else if (result === "refresh_required") {
+          setErrorMessage("Please refresh the page before resubmitting your inquiry.");
+        } else if (result === "ambiguous") {
+          setErrorMessage("We couldn't confirm your submission. Please retry without changing your details, or email us directly.");
+        } else if (result === "invalid") {
+          setErrorMessage("Please check your contact details and try again.");
+        }
         setStatus("error");
       }
-    } catch (error) {
+    } catch {
+      setErrorMessage("We couldn't confirm your submission. Please retry without changing your details, or email us directly.");
       setStatus("error");
+    } finally {
+      inFlightRef.current = false;
+      setIsSubmitting(false);
     }
-    return false;
   };
 
   return (
@@ -168,6 +190,7 @@ export function ContactFormGridWithDetails() {
               type="text"
               tabIndex={-1}
               autoComplete="off"
+              disabled={isSubmitting}
               value={website}
               onChange={(e) => setWebsite(e.target.value)}
             />
@@ -182,6 +205,7 @@ export function ContactFormGridWithDetails() {
             <input
               id="name"
               type="text"
+              disabled={isSubmitting}
               placeholder="Ricky Bobby"
               className="shadow-input h-10 w-full rounded-md border border-transparent bg-white pl-4 text-sm text-neutral-700 placeholder-neutral-500 outline-none focus:ring-2 focus:ring-neutral-800 focus:outline-none active:outline-none dark:border-neutral-800 dark:bg-neutral-800 dark:text-white"
               value={name}
@@ -198,6 +222,7 @@ export function ContactFormGridWithDetails() {
             <input
               id="email"
               type="email"
+              disabled={isSubmitting}
               placeholder="contact@rivercitycreatives.com"
               className="shadow-input h-10 w-full rounded-md border border-transparent bg-white pl-4 text-sm text-neutral-700 placeholder-neutral-500 outline-none focus:ring-2 focus:ring-neutral-800 focus:outline-none active:outline-none dark:border-neutral-800 dark:bg-neutral-800 dark:text-white"
               value={email}
@@ -220,6 +245,7 @@ export function ContactFormGridWithDetails() {
             <input
               id="phone"
               type="tel"
+              disabled={isSubmitting}
               inputMode="numeric"
               placeholder="(123) 456-7890"
               className="shadow-input h-10 w-full rounded-md border border-transparent bg-white pl-4 text-sm text-neutral-700 placeholder-neutral-500 outline-none focus:ring-2 focus:ring-neutral-800 focus:outline-none active:outline-none dark:border-neutral-800 dark:bg-neutral-800 dark:text-white"
@@ -248,6 +274,7 @@ export function ContactFormGridWithDetails() {
             <input
               id="company"
               type="text"
+              disabled={isSubmitting}
               placeholder="Shake N' Bake LLC"
               className="shadow-input h-10 w-full rounded-md border border-transparent bg-white pl-4 text-sm text-neutral-700 placeholder-neutral-500 outline-none focus:ring-2 focus:ring-neutral-800 focus:outline-none active:outline-none dark:border-neutral-800 dark:bg-neutral-800 dark:text-white"
               value={company}
@@ -264,19 +291,30 @@ export function ContactFormGridWithDetails() {
             <textarea
               id="message"
               rows={5}
+              disabled={isSubmitting}
+              maxLength={MAX_CONTACT_MESSAGE_CHARACTERS * 2}
               placeholder="Type your message here"
               className="shadow-input w-full rounded-md border border-transparent bg-white pt-4 pl-4 text-sm text-neutral-700 placeholder-neutral-500 outline-none focus:ring-2 focus:ring-neutral-800 focus:outline-none active:outline-none dark:border-neutral-800 dark:bg-neutral-800 dark:text-white"
               value={message}
-              onChange={(e) => setMessage(e.target.value)}
+              onChange={(e) => {
+                if (Array.from(e.target.value).length <= MAX_CONTACT_MESSAGE_CHARACTERS) {
+                  setMessage(e.target.value);
+                  setMessageError("");
+                } else {
+                  setMessageError(`Message must be ${MAX_CONTACT_MESSAGE_CHARACTERS} characters or fewer.`);
+                }
+              }}
             />
+            {messageError && <div className="text-xs text-red-600 mt-1">{messageError}</div>}
           </div>
-          <button type="submit" className="relative z-10 flex items-center justify-center rounded-md border border-transparent bg-navy-800 px-4 py-2 text-sm font-medium text-white shadow-[0px_1px_0px_0px_#FFFFFF20_inset] transition duration-200 hover:bg-navy-900 md:text-sm">
-            Submit
+          <button type="submit" disabled={isSubmitting} className="relative z-10 flex items-center justify-center rounded-md border border-transparent bg-navy-800 px-4 py-2 text-sm font-medium text-white shadow-[0px_1px_0px_0px_#FFFFFF20_inset] transition duration-200 hover:bg-navy-900 md:text-sm disabled:cursor-not-allowed disabled:opacity-50">
+            {isSubmitting ? "Submitting..." : "Submit"}
           </button>
           <div className="flex items-start w-full font-avenir pt-4">
             <input
               id="report-consent"
               type="checkbox"
+              disabled={isSubmitting}
               checked={consentChecked}
               onChange={(e) => setConsentChecked(e.target.checked)}
               className="mt-1 mr-2 accent-navy-500"
@@ -306,7 +344,7 @@ export function ContactFormGridWithDetails() {
           <div className="mt-4 w-full rounded-xl border border-red-200 bg-red-50 p-4">
             <div className="font-semibold text-red-700">Something went wrong.</div>
             <div className="text-red-700/90 mt-1">
-              Please try again or email us directly.
+              {errorMessage}
             </div>
           </div>
         )}

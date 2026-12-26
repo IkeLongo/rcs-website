@@ -4,8 +4,10 @@ import type { PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/prom
 import { z } from "zod";
 import { attributionConfig } from "@/lib/analytics/attribution-config";
 import { isAnalyticsPageEligible, isAnalyticsReferrerSafe, isSafeAnalyticsText } from "@/lib/analytics/eligibility";
-import { ovhPool, withTx } from "@/lib/db/mysql";
+import { getContactDatabase } from "@/lib/contact/database";
 import { sendContactEmail, sendContactToGhl, type DeliveryOutcome } from "@/lib/contact/delivery";
+import { logContactError } from "@/lib/contact/log";
+import { MAX_CONTACT_MESSAGE_CHARACTERS } from "@/lib/contact/constants";
 
 const SMS_CONSENT_VERSION = "contact-form-v1";
 
@@ -44,7 +46,7 @@ const submissionSchema = z.object({
   company: requiredText(100),
   message: z.string().transform((value) => value.replace(/\r\n?/g, "\n"))
     .refine((value) => value.isWellFormed() && value.trim().length > 0 &&
-      Buffer.byteLength(value, "utf8") <= 65535),
+      Array.from(value).length <= MAX_CONTACT_MESSAGE_CHARACTERS),
   smsConsent: z.boolean(),
   attribution: z.unknown().optional(),
   _hp: z.string().optional(),
@@ -82,13 +84,6 @@ interface InquiryRow extends RowDataPacket {
   company: string | null;
   message: string;
   sms_consent: number;
-  utm_source: string | null;
-  utm_medium: string | null;
-  utm_campaign: string | null;
-  utm_content: string | null;
-  landing_page: string | null;
-  referring_domain: string | null;
-  attribution_captured_at: string | null;
   email_status: DeliveryStatus;
   ghl_status: DeliveryStatus;
 }
@@ -103,18 +98,9 @@ function mysqlTimestamp(iso: string): string {
   return iso.replace("T", " ").replace("Z", "");
 }
 
-function isoTimestamp(value: string | null): string | null {
-  if (value === null) return null;
-  const parsed = new Date(`${value.replace(" ", "T")}Z`);
-  if (Number.isNaN(parsed.getTime())) throw new Error("Invalid stored attribution timestamp");
-  return parsed.toISOString();
-}
-
 async function findInquiry(conn: PoolConnection, submissionId: string): Promise<InquiryRow | null> {
   const [rows] = await conn.execute<InquiryRow[]>(
-    `SELECT name, email, phone, company, message, sms_consent,
-            utm_source, utm_medium, utm_campaign, utm_content, landing_page,
-            referring_domain, attribution_captured_at, email_status, ghl_status
+    `SELECT name, email, phone, company, message, sms_consent, email_status, ghl_status
        FROM contact_inquiries WHERE submission_id = ?`,
     [submissionId],
   );
@@ -122,17 +108,9 @@ async function findInquiry(conn: PoolConnection, submissionId: string): Promise<
 }
 
 function equivalent(row: InquiryRow, input: ContactSubmission): boolean {
-  const attribution = input.attribution;
   return row.name === input.name && row.email === input.email &&
     row.phone === input.phone && row.company === input.company &&
-    row.message === input.message && Number(row.sms_consent) === Number(input.smsConsent) &&
-    row.utm_source === (attribution?.utm_source ?? null) &&
-    row.utm_medium === (attribution?.utm_medium ?? null) &&
-    row.utm_campaign === (attribution?.utm_campaign ?? null) &&
-    row.utm_content === (attribution?.utm_content ?? null) &&
-    row.landing_page === (attribution?.landing_page ?? null) &&
-    row.referring_domain === (attribution?.referring_domain ?? null) &&
-    isoTimestamp(row.attribution_captured_at) === (attribution?.captured_at ?? null);
+    row.message === input.message && Number(row.sms_consent) === Number(input.smsConsent);
 }
 
 function existingResult(row: InquiryRow, input: ContactSubmission): ContactSubmissionResult {
@@ -145,8 +123,10 @@ function existingResult(row: InquiryRow, input: ContactSubmission): ContactSubmi
   };
 }
 
-async function capture(input: ContactSubmission): Promise<InquiryRow | null> {
-  return withTx(async (conn) => {
+type ContactDatabase = ReturnType<typeof getContactDatabase>;
+
+async function capture(input: ContactSubmission, db: ContactDatabase): Promise<InquiryRow | null> {
+  return db.withTx(async (conn) => {
     const existing = await findInquiry(conn, input.submissionId);
     if (existing) return existing;
 
@@ -193,6 +173,7 @@ async function capture(input: ContactSubmission): Promise<InquiryRow | null> {
 
 async function deliver(
   input: ContactSubmission,
+  db: ContactDatabase,
   channel: "email" | "ghl",
   send: (submission: ContactSubmission) => Promise<DeliveryOutcome>,
 ): Promise<DeliveryResult> {
@@ -200,14 +181,14 @@ async function deliver(
   const status = channel === "email" ? "email_status" : "ghl_status";
   const attemptedAt = channel === "email" ? "email_last_attempt_at" : "ghl_last_attempt_at";
   try {
-    const [updated] = await ovhPool.execute<ResultSetHeader>(
+    const updated = await db.execute(
       `UPDATE contact_inquiries SET ${status} = 'processing', ${attemptedAt} = UTC_TIMESTAMP(3)
        WHERE submission_id = ? AND ${status} = 'pending'`,
       [input.submissionId],
     );
     if (updated.affectedRows !== 1) throw new Error("Delivery was not claimed");
   } catch {
-    console.error(`[contact] Could not record ${channel} delivery attempt.`);
+    logContactError(`Could not record ${channel} delivery attempt.`);
     return { status: "unknown", trackingError: true };
   }
 
@@ -215,11 +196,11 @@ async function deliver(
   try {
     outcome = await send(input);
   } catch {
-    console.error(`[contact] ${channel} delivery outcome is unknown.`);
+    logContactError(`${channel} delivery outcome is unknown.`);
     outcome = "unknown";
   }
   try {
-    const [updated] = await ovhPool.execute<ResultSetHeader>(
+    const updated = await db.execute(
       `UPDATE contact_inquiries SET ${status} = ?
        WHERE submission_id = ? AND ${status} = 'processing'`,
       [outcome, input.submissionId],
@@ -227,7 +208,7 @@ async function deliver(
     if (updated.affectedRows !== 1) throw new Error("Delivery outcome was not recorded");
     return { status: outcome };
   } catch {
-    console.error(`[contact] Could not record ${channel} delivery outcome.`);
+    logContactError(`Could not record ${channel} delivery outcome.`);
     return { status: "unknown", trackingError: true };
   }
 }
@@ -264,26 +245,41 @@ export async function submitContactInquiry(
     attribution: options?.analyticsConsent === true && attribution.success ? attribution.data : null,
   };
 
+  let db: ContactDatabase | undefined;
   try {
-    const existing = await capture(input);
+    db = getContactDatabase();
+    if (db.rehearsalTestEmail) {
+      const fields: string[] = [];
+      if (input.email !== db.rehearsalTestEmail) fields.push("email");
+      if (input.smsConsent) fields.push("smsConsent");
+      if (fields.length) return { kind: "validation_failure", fields };
+    }
+    const existing = await capture(input, db);
     if (existing) return existingResult(existing, input);
   } catch (error: unknown) {
-    if (error instanceof DuplicateSubmission) {
+    if (error instanceof DuplicateSubmission && db) {
       try {
-        const existing = await withTx((conn) => findInquiry(conn, input.submissionId));
+        const existing = await db.withTx((conn) => findInquiry(conn, input.submissionId));
         if (existing) return existingResult(existing, input);
       } catch {
-        console.error("[contact] Could not read an existing inquiry.");
+        logContactError("Could not read an existing inquiry.");
         return { kind: "persistence_failure" };
       }
     }
-    console.error("[contact] Inquiry persistence failed.");
+    logContactError("Inquiry persistence or database connection failed.");
     return { kind: "persistence_failure" };
   }
 
+  const simulatedDelivery = async (): Promise<DeliveryOutcome> => "accepted";
+  const testEmail = db.rehearsalTestEmail;
+  const simulated = db.rehearsal && !testEmail;
+  if (db.rehearsal) {
+    console.info(`[contact] Rehearsal mode: email and GHL delivery ${simulated ? "simulated" : "enabled"}.`);
+  }
   const [email, ghl] = await Promise.all([
-    deliver(input, "email", sendContactEmail),
-    deliver(input, "ghl", sendContactToGhl),
+    deliver(input, db, "email", simulated ? simulatedDelivery
+      : testEmail ? (submission) => sendContactEmail(submission, { recipient: testEmail }) : sendContactEmail),
+    deliver(input, db, "ghl", simulated ? simulatedDelivery : sendContactToGhl),
   ]);
   return { kind: "captured", submissionId: input.submissionId, email, ghl };
 }

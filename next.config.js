@@ -17,7 +17,7 @@ const nextConfig = {
 
   // If you’re using styled-components/emotion/etc. leave this alone
   compiler: {
-    // removeConsole reduces JS slightly (only in prod) — optional but helpful
+    // Contact server errors use stderr so unrelated console errors remain removed.
     removeConsole: process.env.NODE_ENV === "production",
   },
 

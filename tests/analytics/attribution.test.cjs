@@ -96,6 +96,16 @@ function plain(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
+test("local rehearsal origins do not capture analytics attribution", () => {
+  for (const host of ["localhost", "127.0.0.1"]) {
+    const env = setup({ href: `http://${host}:3000/contact?utm_source=google&utm_medium=cpc` });
+    const attribution = env.load("@/lib/analytics/attribution");
+    attribution.captureAttribution();
+    assert.equal(attribution.getAttribution(), null);
+    assert.equal(env.values.has(key), false);
+  }
+});
+
 test("captures approved campaign values and preserves first touch across navigation and refresh", () => {
   const env = setup({
     href: "https://rivercitycreatives.com/contact?utm_source=Google&utm_medium=cpc&utm_campaign=tracking_validation&utm_content=ad_a&utm_term=private+search&email=private%40example.com",

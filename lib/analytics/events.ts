@@ -20,6 +20,10 @@ export function trackFormSuccess(params: { form_id: string; location: string }) 
   track("form_submit_success", params);
 }
 
+export function trackContactLead() {
+  track("generate_lead");
+}
+
 export function trackCheckoutStart(params: {
   product_id: string;
   value?: number;

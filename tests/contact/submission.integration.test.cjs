@@ -131,7 +131,17 @@ if (process.env.RCC_RUN_REHEARSAL_TESTS !== "1") {
     const modules = new Map();
     const overrides = {
       "server-only": {},
-      "@/lib/db/mysql": { ovhPool: { execute }, withTx },
+      "@/lib/contact/database": {
+        getContactDatabase: () => ({
+          rehearsal: false,
+          rehearsalTestEmail: null,
+          withTx,
+          async execute(sql, params) {
+            const [result] = await execute(sql, params);
+            return result;
+          },
+        }),
+      },
       "@/lib/contact/delivery": {
         async sendContactEmail(input) {
           deliveries.push({ channel: "email", submissionId: input.submissionId });
@@ -146,7 +156,8 @@ if (process.env.RCC_RUN_REHEARSAL_TESTS !== "1") {
     function load(name) {
       if (Object.hasOwn(overrides, name)) return overrides[name];
       if (name === "zod") return require("zod");
-      if (!name.startsWith("@/lib/analytics/") && name !== "@/lib/contact/submission") {
+      if (!name.startsWith("@/lib/analytics/") && name !== "@/lib/contact/submission" &&
+          name !== "@/lib/contact/constants" && name !== "@/lib/contact/log") {
         throw new Error(`Unexpected module in rehearsal harness: ${name}`);
       }
       if (modules.has(name)) return modules.get(name);
@@ -162,7 +173,7 @@ if (process.env.RCC_RUN_REHEARSAL_TESTS !== "1") {
       vm.runInNewContext(source, {
         exports, require: load, URL, Date, Buffer, AbortSignal,
         fetch: () => { throw new Error("Network requests are forbidden in rehearsal tests."); },
-        process: { env: {} }, console,
+        process: { env: {}, stderr: process.stderr }, console,
       }, { filename });
       return exports;
     }

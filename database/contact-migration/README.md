@@ -1,9 +1,10 @@
 # Contact migration: rehearsal only
 
-These scripts are **prepared, not executed or tested against MySQL**. They target
-`rivercity_rehearsal`, not production. Do not copy or rename the rehearsal
-database to evade the guard. Production requires a separately reviewed migration
-and explicit approval after a successful rehearsal. Prisma remains a schema
+The rehearsal migration was successfully executed and verified. Production has
+not been migrated. These SQL scripts remain **rehearsal-only** and target
+`rivercity_rehearsal`, not production; do not copy or rename the rehearsal
+database to evade the guard. Production requires a separately reviewed migration,
+explicit approval, and a coordinated application cutover. Prisma remains a schema
 reference; mysql2 remains the runtime database library.
 
 ## Before any execution
@@ -105,23 +106,20 @@ obtain renewed approval before another attempt. The bootstrap procedure may
 need DBA-managed cleanup as part of that recovery; database restores must be
 checked for routines as well as tables. Never restore over production.
 
-## Future application work and decisions
+## Application and production decisions
 
-- An inquiry's unique `submission_id` is intended for a validated UUID reused
-  for retries. The unique index alone does not implement idempotent request
-  handling, payload conflict detection, or exactly-once events/delivery.
+- The unified contact workflow uses a validated `submission_id` for retries
+  and detects conflicting inquiry details. The unique index alone does not
+  guarantee exactly-once events or delivery.
 - `accepted` means a provider accepted a request, not final email delivery or
   completed GHL synchronization. `unknown` is for ambiguous outcomes. Retry
   policy and delivery workers are not implemented. Future writers must use UTC
   consistently for the nullable `DATETIME(3)` fields.
 - Attribution columns alone do not enforce consent or the approved allowlists;
-  the eventual endpoint must validate them. The schema deliberately omits
+  the unified endpoint validates them. The schema deliberately omits
   `utm_term`, matching the current attribution utility.
-- A unique email changes the existing lead endpoint's upsert: repeat submissions
-  update contact fields and can overwrite values with empty ones or reset
-  source/status. A future unified endpoint must atomically persist contact and
-  inquiry with mysql2 transactions, and separately report delivery outcomes.
-  Coordinate this behavior and deployment before any production migration.
+- Coordinate the unique email constraint with the unified endpoint deployment.
+  The retired lead endpoint rejects older clients, which must refresh and retry.
 - Decide archive access and retention/deletion policy and consent-version
   semantics before production. Introspect the approved production schema
   afterward; do not manually edit `prisma/schema.prisma`.

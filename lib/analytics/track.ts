@@ -17,6 +17,9 @@ function safeString(value: unknown) {
 }
 
 function safeEventParams(eventName: string, params: TrackParams) {
+  if (eventName === "generate_lead") {
+    return { lead_source: "contact_form", lead_type: "business_inquiry", form_id: "contact" };
+  }
   const result: Record<string, string | number> = {};
   const stringKeysByEvent: Record<string, string[]> = {
     cta_click: ["cta_id", "label", "location"],
@@ -67,11 +70,9 @@ export function track(eventName: string, params: TrackParams = {}) {
   const eventParams = safeEventParams(eventName, params);
   if (!eventParams) return;
 
-  window.gtag("event", eventName, {
+  window.gtag("event", eventName, eventName === "generate_lead" ? eventParams : {
     page_path: window.location.pathname,
-    ...(isSafeAnalyticsText(document.title)
-      ? { page_title: document.title }
-      : {}),
+    ...(isSafeAnalyticsText(document.title) ? { page_title: document.title } : {}),
     ...eventParams,
   });
 }

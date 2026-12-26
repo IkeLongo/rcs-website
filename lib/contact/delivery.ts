@@ -4,16 +4,21 @@ import { render } from "@react-email/render";
 import nodemailer from "nodemailer";
 import { createElement } from "react";
 import { ContactFormSubmissionEmail } from "@/lib/email/contact/contact-form-submission";
+import { logContactError } from "@/lib/contact/log";
 import type { ContactSubmission } from "@/lib/contact/submission";
 
 export type DeliveryOutcome = "accepted" | "failed" | "unknown";
 
-export async function sendContactEmail(input: ContactSubmission): Promise<DeliveryOutcome> {
+export async function sendContactEmail(
+  input: ContactSubmission,
+  options?: { recipient: string },
+): Promise<DeliveryOutcome> {
   const { SMTP_HOST, SMTP_USER, SMTP_PASS, SMTP_FROM, SMTP_CONTACT_EMAIL } = process.env;
+  const recipient = options?.recipient ?? SMTP_CONTACT_EMAIL;
   const port = Number(process.env.SMTP_PORT || 587);
-  if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS || !SMTP_FROM || !SMTP_CONTACT_EMAIL ||
+  if (!SMTP_HOST || !SMTP_USER || !SMTP_PASS || !SMTP_FROM || !recipient ||
       !Number.isInteger(port) || port < 1 || port > 65535) {
-    console.error("[contact] Email configuration is incomplete or invalid.");
+    logContactError("Email configuration is incomplete or invalid.");
     return "failed";
   }
 
@@ -28,7 +33,7 @@ export async function sendContactEmail(input: ContactSubmission): Promise<Delive
       submittedAt: new Date().toLocaleString(),
     }));
   } catch {
-    console.error("[contact] Email rendering failed.");
+    logContactError("Email rendering failed.");
     return "failed";
   }
 
@@ -44,15 +49,16 @@ export async function sendContactEmail(input: ContactSubmission): Promise<Delive
     });
     const result = await transporter.sendMail({
       from: SMTP_FROM,
-      to: SMTP_CONTACT_EMAIL,
+      to: recipient,
       subject: "New Contact Form Submission",
       html,
     });
     if (Array.isArray(result.accepted) && result.accepted.length > 0) return "accepted";
+    logContactError("Email provider did not confirm acceptance.");
     if (Array.isArray(result.rejected) && result.rejected.length > 0) return "failed";
     return "unknown";
   } catch (error: unknown) {
-    console.error("[contact] Email provider did not confirm acceptance.");
+    logContactError("Email provider did not confirm acceptance.");
     const responseCode = typeof error === "object" && error !== null && "responseCode" in error
       ? error.responseCode
       : undefined;
@@ -65,7 +71,7 @@ export async function sendContactEmail(input: ContactSubmission): Promise<Delive
 export async function sendContactToGhl(input: ContactSubmission): Promise<DeliveryOutcome> {
   const url = process.env.GHL_WEBHOOK_URL_CONTACT_FORM;
   if (!url) {
-    console.error("[contact] GHL webhook configuration is missing.");
+    logContactError("GHL webhook configuration is missing.");
     return "failed";
   }
 
@@ -86,17 +92,24 @@ export async function sendContactToGhl(input: ContactSubmission): Promise<Delive
         status: "new",
         smsConsent: input.smsConsent,
         tags,
+        submissionId: input.submissionId,
+        utmSource: input.attribution?.utm_source ?? undefined,
+        utmMedium: input.attribution?.utm_medium ?? undefined,
+        utmCampaign: input.attribution?.utm_campaign ?? undefined,
+        utmContent: input.attribution?.utm_content ?? undefined,
+        landingPage: input.attribution?.landing_page ?? undefined,
+        referringDomain: input.attribution?.referring_domain ?? undefined,
       }),
       cache: "no-store",
       signal: AbortSignal.timeout(10000),
     });
     if (response.ok) return "accepted";
-    console.error("[contact] GHL webhook did not confirm acceptance.");
+    logContactError("GHL webhook did not confirm acceptance.");
     return response.status >= 400 && response.status < 500 && response.status !== 408
       ? "failed"
       : "unknown";
   } catch {
-    console.error("[contact] GHL webhook outcome is unknown.");
+    logContactError("GHL webhook outcome is unknown.");
     return "unknown";
   }
 }
